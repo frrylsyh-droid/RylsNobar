@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Nobar</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0f1115">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:#0f1115;color:#e8eaf0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.screen{min-height:100%;display:flex;flex-direction:column}
+#home{align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
+#home h1{margin:0;font-size:34px}
+.sub{margin:0 0 8px;color:#9aa3b5}
+.card{width:100%;max-width:360px;background:#181b22;border:1px solid #262b36;border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:10px}
+input[type=text]{width:100%;padding:14px;border-radius:12px;border:1px solid #2f3646;background:#0f1115;color:#fff;font-size:20px;text-align:center;letter-spacing:6px;text-transform:uppercase}
+button{border:0;border-radius:12px;padding:13px 16px;font-size:15px;font-weight:600;background:#262b36;color:#e8eaf0;cursor:pointer}
+button:active{transform:scale(.97)}
+button.primary{background:#5865f2;color:#fff}
+button.danger{background:#d83c3e;color:#fff}
+button.off{background:#d83c3e;color:#fff}
+.note{font-size:12px;color:#7d869a;max-width:340px}
+#room{height:100vh;height:100dvh}
+header{display:flex;align-items:center;gap:10px;padding:10px 12px;background:#181b22;border-bottom:1px solid #262b36}
+header #rc{font-weight:800;letter-spacing:3px;font-size:18px}
+header button{padding:6px 10px;font-size:12px}
+header #cnt{margin-left:auto;font-size:13px;color:#9aa3b5}
+#stage{position:relative;flex:1;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden;min-height:0}
+video::-webkit-media-controls-start-playback-button{display:none!important}
+#vView::-webkit-media-controls{display:none!important}
+#stage video{width:100%;height:100%;object-fit:contain;background:#000}
+#ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#7d869a;padding:24px;pointer-events:none}
+#status{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.6);padding:5px 10px;border-radius:8px;font-size:12px}
+#tap{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#5865f2;color:#fff}
+#bar{display:flex;gap:8px;padding:10px;background:#181b22;border-top:1px solid #262b36;flex-wrap:wrap;justify-content:center}
+#bar button{flex:1 1 auto;min-width:72px;padding:12px 8px;font-size:13px}
+#toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#262b36;padding:10px 16px;border-radius:10px;font-size:13px;opacity:0;transition:.25s;pointer-events:none;max-width:90%;text-align:center;z-index:9}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+
+<div id="home" class="screen">
+  <h1>🍿 Nobar</h1>
+  <p class="sub">Nonton bareng + ngobrol pakai mic</p>
+  <div class="card">
+    <button id="btnHost" class="primary">Buat Room (jadi Host)</button>
+  </div>
+  <div class="card">
+    <input id="codeIn" type="text" placeholder="KODE" maxlength="5" autocapitalize="characters" autocomplete="off">
+    <button id="btnJoin">Gabung Room</button>
+  </div>
+  <p class="note">Pakai headset supaya suara film tidak masuk lagi ke mic. Semua orang harus online.</p>
+</div>
+
+<div id="room" class="screen" hidden>
+  <header>
+    <span id="rc">-----</span>
+    <button id="btnCopy">Salin</button>
+    <span id="cnt">1 orang</span>
+  </header>
+  <div id="stage">
+    <video id="vView" playsinline autoplay poster="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="></video>
+    <div id="ph">Menunggu host mulai siaran…</div>
+    <div id="status"></div>
+    <button id="tap" hidden>🔊 Ketuk untuk aktifkan suara</button>
+  </div>
+  <div id="bar">
+    <button id="btnMic">🎤 Mic</button>
+    <button id="btnScreen" class="hostonly">🖥️ Share Layar</button>
+    <button id="btnFile" class="hostonly">🎞️ Putar Video</button>
+    <button id="btnFull">⛶ Layar Penuh</button>
+    <button id="btnLeave" class="danger">Keluar</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+<input type="file" id="file" accept="video/*" hidden>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
+/* ================= KONFIG ================= */
+const CONFIG = {
+  maxBitrate: 2500000,   // bps per penonton (naikkan kalau upload host kuat)
+  jitterMs: 0,           // 0 = delay terendah; kalau patah-patah naikkan ke 50-150
+  ice: [
+    {urls:'stun:stun.l.google.com:19302'},
+    {urls:'stun:stun1.l.google.com:19302'},
+    {urls:'stun:global.stun.twilio.com:3478'},
+    // TURN publik gratis (tidak dijamin selalu hidup; ganti dgn TURN sendiri kalau ada)
+    {urls:'turn:openrelay.metered.ca:80',username:'openrelayproject',credential:'openrelayproject'},
+    {urls:'turn:openrelay.metered.ca:443',username:'openrelayproject',credential:'openrelayproject'},
+    {urls:'turn:openrelay.metered.ca:443?transport=tcp',username:'openrelayproject',credential:'openrelayproject'}
+  ]
+};
+
+/* ================= STATE ================= */
+const $ = id => document.getElementById(id);
+const vView = $('vView'), stage = $('stage');
+let peer, isHost = false, roomCode = '', hostId = '', hostConn = null;
+let ctx, mixDest, micStream = null, micOk = false, micOn = true;
+const viewers = new Map();    // host: id -> dataConn
+const mainCalls = new Map();  // host: id -> call (video+audio ke penonton)
+const micCalls = new Map();   // id -> call (mic)
+const audioEls = new Map();
+let mainCall = null;          // viewer: call dari host
+let contentVideoTrack = null, contentStops = [], contentNodes = [], fileVid = null;
+
+/* ================= UTIL ================= */
+function toast(t){ const e=$('toast'); e.textContent=t; e.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>e.classList.remove('show'),3500); }
+function setStatus(t){ const e=$('status'); e.textContent=t; e.hidden=!t; }
+function setCount(n){ $('cnt').textContent = n+' orang'; }
+function genCode(){ const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let s=''; for(let i=0;i<5;i++) s+=a[Math.floor(Math.random()*a.length)]; return s; }
+function initAudio(){
+  if(!ctx){
+    ctx = new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+    mixDest = ctx.createMediaStreamDestination();
+  }
+  if(ctx.state==='suspended') ctx.resume();
+}
+async function getMic(){
+  try{
+    micStream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+    micOk = true;
+  }catch(e){
+    micOk = false;
+    micStream = ctx.createMediaStreamDestination().stream; // track senyap supaya tetap bisa mendengar
+    toast('Mic diblokir (izin/HTTPS/WebView). Buka lewat Chrome HTTPS atau install sebagai PWA.');
+  }
+  if(isHost && micOk){ ctx.createMediaStreamSource(micStream).connect(mixDest); }
+  updateMicBtn();
+}
+function updateMicBtn(){
+  const b=$('btnMic');
+  b.textContent = micOk ? (micOn?'🎤 Mic ON':'🔇 Mic OFF') : '🚫 Mic –';
+  b.className = (micOk && !micOn) ? 'off' : '';
+}
+function showRoom(){
+  $('home').hidden=true; $('room').hidden=false;
+  $('rc').textContent = roomCode;
+  document.querySelectorAll('.hostonly').forEach(e=>e.hidden=!isHost);
+  setCount(1);
+  setStatus(isHost?'Kamu host. Bagikan kode ke teman, lalu mulai Share Layar / Putar Video.':'Menghubungkan…');
+}
+
+/* ================= TUNING DELAY ================= */
+function tuneSender(call){
+  setTimeout(()=>{
+    try{
+      call.peerConnection.getSenders().forEach(s=>{
+        if(!s.track||s.track.kind!=='video') return;
+        s.track.contentHint='motion';
+        const p=s.getParameters(); if(!p.encodings||!p.encodings.length) p.encodings=[{}];
+        p.encodings[0].maxBitrate=CONFIG.maxBitrate;
+        p.degradationPreference='maintain-framerate';
+        s.setParameters(p).catch(()=>{});
+      });
+    }catch(e){}
+  },600);
+}
+function lowLatency(call){
+  try{
+    call.peerConnection.getReceivers().forEach(r=>{
+      if('jitterBufferTarget' in r) r.jitterBufferTarget = CONFIG.jitterMs;
+      if('playoutDelayHint' in r) r.playoutDelayHint = 0;
+    });
+  }catch(e){}
+}
+
+/* ================= HOST ================= */
+async function startHost(){
+  isHost=true; initAudio(); await getMic();
+  openPeer(genCode());
+}
+function openPeer(code,tries=0){
+  roomCode=code;
+  peer = new Peer('nobar-'+code,{config:{iceServers:CONFIG.ice}});
+  peer.on('open',showRoom);
+  peer.on('connection',onHostConn);
+  peer.on('call',onCall);
+  peer.on('disconnected',()=>{ try{peer.reconnect()}catch(e){} });
+  peer.on('error',e=>{
+    if(e.type==='unavailable-id' && tries<5){ try{peer.destroy()}catch(_){} openPeer(genCode(),tries+1); }
+    else toast('Error: '+e.type);
+  });
+}
+function onHostConn(conn){
+  conn.on('open',()=>{
+    const others=[...viewers.keys()];
+    viewers.set(conn.peer,conn);
+    conn.send({t:'peers',list:others});
+    broadcastCount();
+    sendMain(conn.peer);
+  });
+  conn.on('close',()=>dropViewer(conn.peer));
+  conn.on('error',()=>dropViewer(conn.peer));
+}
+function dropViewer(id){
+  viewers.delete(id);
+  const c=mainCalls.get(id); if(c){ try{c.close()}catch(e){} mainCalls.delete(id); }
+  const m=micCalls.get(id); if(m){ try{m.close()}catch(e){} micCalls.delete(id); }
+  removeAudio(id);
+  broadcastCount();
+}
+function broadcastCount(){
+  const n=viewers.size+1; setCount(n);
+  viewers.forEach(c=>{ if(c.open) c.send({t:'count',n}); });
+}
+function hostStream(){
+  const tracks=[...mixDest.stream.getAudioTracks()];
+  if(contentVideoTrack) tracks.push(contentVideoTrack);
+  return new MediaStream(tracks);
+}
+function sendMain(id){
+  const old=mainCalls.get(id); if(old){ try{old.close()}catch(e){} }
+  const c=peer.call(id,hostStream(),{metadata:{kind:'main'}});
+  mainCalls.set(id,c);
+  tuneSender(c);
+  c.on('close',()=>{ if(mainCalls.get(id)===c) mainCalls.delete(id); });
+  c.on('error',()=>{});
+}
+function rebroadcast(){ viewers.forEach((_,id)=>sendMain(id)); }
+
+/* ---- sumber konten host ---- */
+function stopContent(){
+  contentStops.forEach(f=>{try{f()}catch(e){}}); contentStops=[];
+  contentNodes.forEach(n=>{try{n.disconnect()}catch(e){}}); contentNodes=[];
+  if(fileVid){ try{fileVid.pause(); URL.revokeObjectURL(fileVid.src);}catch(e){} fileVid.remove(); fileVid=null; }
+  contentVideoTrack=null;
+  vView.hidden=false;
+}
+async function shareScreen(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){
+    toast('Share layar tidak didukung di HP/WebView. Pakai "Putar Video".'); return;
+  }
+  try{
+    const s=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:30}},audio:true});
+    stopContent();
+    const vt=s.getVideoTracks()[0];
+    contentVideoTrack=vt;
+    if(s.getAudioTracks().length){
+      const n=ctx.createMediaStreamSource(new MediaStream([s.getAudioTracks()[0]]));
+      n.connect(mixDest); contentNodes.push(n);
+    }
+    contentStops.push(()=>s.getTracks().forEach(t=>t.stop()));
+    vt.onended=()=>{ stopContent(); rebroadcast(); $('ph').hidden=false; setStatus('Share layar berhenti'); };
+    vView.srcObject=new MediaStream([vt]); vView.muted=true; vView.play().catch(()=>{});
+    $('ph').hidden=true; setStatus('');
+    rebroadcast();
+  }catch(e){ toast('Share layar dibatalkan'); }
+}
+function playFile(file){
+  initAudio(); stopContent();
+  const v=document.createElement('video');
+  v.src=URL.createObjectURL(file); v.controls=true; v.playsInline=true;
+  stage.appendChild(v); fileVid=v; vView.hidden=true; $('ph').hidden=true;
+  const src=ctx.createMediaElementSource(v);
+  src.connect(mixDest); src.connect(ctx.destination);   // ke penonton + terdengar di host
+  contentNodes.push(src);
+  const cap=v.captureStream||v.mozCaptureStream;
+  if(!cap){ toast('Perangkat ini tidak mendukung captureStream'); stopContent(); return; }
+  const grab=()=>{
+    if(fileVid!==v) return;
+    const vt=cap.call(v).getVideoTracks()[0];
+    if(vt){ contentVideoTrack=vt; setStatus('Menyiarkan video…'); setTimeout(()=>setStatus(''),2500); rebroadcast(); }
+    else setTimeout(grab,300);
+  };
+  v.addEventListener('playing',grab,{once:true});
+  v.play().catch(()=>toast('Tekan play pada video untuk mulai siaran'));
+}
+
+/* ================= VIEWER ================= */
+async function startJoin(code){
+  isHost=false; initAudio(); await getMic();
+  roomCode=code; hostId='nobar-'+code;
+  peer=new Peer({config:{iceServers:CONFIG.ice}});
+  peer.on('call',onCall);
+  peer.on('disconnected',()=>{ try{peer.reconnect()}catch(e){} });
+  peer.on('error',e=>{
+    if(e.type==='peer-unavailable'){ toast('Room tidak ditemukan'); setTimeout(()=>location.reload(),1500); }
+    else toast('Error: '+e.type);
+  });
+  peer.on('open',()=>{
+    showRoom();
+    const conn=peer.connect(hostId,{reliable:true});
+    hostConn=conn;
+    const t=setTimeout(()=>{ if(!conn.open) setStatus('Belum tersambung ke host… cek kode & internet'); },10000);
+    conn.on('open',()=>{ clearTimeout(t); setStatus('Tersambung. Menunggu host mulai siaran…'); callMic(hostId); });
+    conn.on('data',onData);
+    conn.on('close',()=>{ setStatus('Host keluar dari room'); clearMain(); });
+  });
+}
+function onData(d){
+  if(d.t==='peers') d.list.forEach(callMic);
+  else if(d.t==='count') setCount(d.n);
+}
+function callMic(id){
+  if(micCalls.has(id)||id===peer.id) return;
+  const c=peer.call(id,micStream,{metadata:{kind:'mic'}});
+  micCalls.set(id,c); wireMic(c);
+}
+function wireMic(c){
+  c.on('stream',s=>{ playAudio(c.peer,s); lowLatency(c); });
+  c.on('close',()=>{ removeAudio(c.peer); if(micCalls.get(c.peer)===c) micCalls.delete(c.peer); });
+  c.on('error',()=>{});
+}
+
+/* ================= PANGGILAN MASUK ================= */
+function onCall(call){
+  const kind=call.metadata&&call.metadata.kind;
+  if(kind==='main' && !isHost){
+    call.answer();
+    mainCall=call;
+    call.on('stream',s=>{ showMain(s); lowLatency(call); });
+    call.on('close',()=>{ if(mainCall===call){ mainCall=null; clearMain(); } });
+    call.on('error',()=>{});
+  }else{
+    call.answer(isHost?undefined:micStream);   // host: mic-nya sudah ada di stream utama
+    micCalls.set(call.peer,call); wireMic(call);
+  }
+}
+function showMain(s){
+  vView.srcObject=s;
+  const hasVideo=s.getVideoTracks().length>0;
+  $('ph').hidden=hasVideo;
+  if(!hasVideo) $('ph').textContent='Host belum memulai layar / video…';
+  setStatus('');
+  vView.muted=false;
+  vView.play().catch(()=>{ vView.muted=true; vView.play().catch(()=>{}); $('tap').hidden=false; });
+}
+function clearMain(){ vView.srcObject=null; $('ph').hidden=false; $('ph').textContent='Menunggu host mulai siaran…'; }
+function playAudio(id,stream){
+  let a=audioEls.get(id);
+  if(!a){ a=document.createElement('audio'); a.autoplay=true; a.playsInline=true; audioEls.set(id,a); document.body.appendChild(a); }
+  a.srcObject=stream;
+  a.play().catch(()=>{ $('tap').hidden=false; });
+}
+function removeAudio(id){ const a=audioEls.get(id); if(a){ a.srcObject=null; a.remove(); audioEls.delete(id); } }
+
+/* ================= UI ================= */
+$('btnHost').onclick=()=>startHost();
+$('btnJoin').onclick=()=>{
+  const c=$('codeIn').value.trim().toUpperCase();
+  if(c.length!==5){ toast('Masukkan kode 5 karakter'); return; }
+  startJoin(c);
+};
+$('btnCopy').onclick=async()=>{
+  try{ await navigator.clipboard.writeText(roomCode); toast('Kode disalin'); }
+  catch(e){ toast('Kode: '+roomCode); }
+};
+$('btnMic').onclick=()=>{
+  if(!micOk){ toast('Mic tidak tersedia / izin ditolak'); return; }
+  micOn=!micOn; micStream.getAudioTracks().forEach(t=>t.enabled=micOn); updateMicBtn();
+};
+$('btnScreen').onclick=shareScreen;
+$('btnFile').onclick=()=>$('file').click();
+$('file').onchange=e=>{ const f=e.target.files[0]; if(f) playFile(f); e.target.value=''; };
+$('btnFull').onclick=()=>{
+  const el=stage; (el.requestFullscreen||el.webkitRequestFullscreen||(()=>{})).call(el);
+};
+$('tap').onclick=()=>{
+  vView.muted=false; vView.play().catch(()=>{});
+  audioEls.forEach(a=>a.play().catch(()=>{}));
+  if(ctx&&ctx.state==='suspended') ctx.resume();
+  $('tap').hidden=true;
+};
+$('btnLeave').onclick=()=>{ try{peer&&peer.destroy()}catch(e){} location.reload(); };
+window.addEventListener('beforeunload',()=>{ try{peer&&peer.destroy()}catch(e){} });
+</script>
+</body>
+</html>
